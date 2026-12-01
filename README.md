@@ -1,12 +1,12 @@
 # TChecker Mutation
 
-Enhanced mutation testing support for [TChecker](https://github.com/Echtzeitsysteme/tchecker/), the open source model checker for timed automata and timed automata networks.
+Extended mutation testing support for [TChecker](https://github.com/Echtzeitsysteme/tchecker/), the open source model checker for timed automata and timed automata networks.
 
 ## Overview
 
-Mutation testing is a powerful technique to generate test cases for your system.  
-Potential errors in your system can be modelled by introducing controlled modifications (mutants) into timed automata models — such as altering clocks, guards and synchronisation.  
-Test inputs that cause a mutant to behave differently from the original automaton can serve as a test case to find similar errors.  
+Mutation testing is a powerful technique to generate test cases for a system.  
+Potential errors in the system can be modelled by introducing controlled modifications (mutations) into timed automata models, for example by altering clocks, guards and synchronisation.  
+Test inputs that cause a mutant to behave differently from the original automaton can serve as a test case to find similar errors the original system.  
 **TChecker Mutation** provides efficient support for identifying such distinguishing test cases based on TChecker.
 
 ## Features

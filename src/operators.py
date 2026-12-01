@@ -243,7 +243,7 @@ def invert_reset(tree: ParseTree) -> list[ParseTree]:
 
 def invert_urgent_or_committed_location(tree: ParseTree, invert_committed: bool) -> list[ParseTree]:
     """
-    Computes a list of mutations of the given TA such that for each mutation the urgent or committed attribute of one location gets flipped (added if non-existent, removed if existent).
+    Computes a list of mutations of the given TA such that for each mutation the urgent or committed attribute of one location is flipped (added if non-existent, removed if existent).
 
     :param tree: AST of TA to be mutated
     :param invert_committed: Method turns location committed iff True, urgent otherwise.
@@ -299,7 +299,7 @@ def invert_urgent_or_committed_location(tree: ParseTree, invert_committed: bool)
 
 def negate_guard(tree: ParseTree) -> list[ParseTree]:
     """
-    Computes a list of mutations of the given TA such that for each mutation one transition is removed.
+    Computes a list of mutations of the given TA such that for each mutation one transition is replaced by a set of transitions representing the negated guard. E.g. for a transition with guard c_1 && c_2 && c_3 three transitions with guards !c_1, !c_2 and !c_3 are added. Event, reset clocks, source and target location of the  transitions stay the same. Integer expressions are ignored.
 
     :param tree: AST of TA to be mutated
     :return: list of mutated ASTs
@@ -347,13 +347,13 @@ def negate_guard(tree: ParseTree) -> list[ParseTree]:
 
                     match old_cmp:
                         case "<=":
-                            return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_GEQ_TOK", ">"))])
+                            return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_GT_TOK", ">"))])
                         case "<":
                             return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_GEQ_TOK", ">="))])
                         case ">=":
-                            return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_GEQ_TOK", "<"))])
+                            return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_LT_TOK", "<"))])
                         case ">":
-                            return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_GEQ_TOK", "<="))])
+                            return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_LEQ_TOK", "<="))])
                         # there should be no equals comparators left after transformation
                         case _: 
                             raise ValueError(f"Unknown cmp {old_cmp}")
@@ -371,6 +371,8 @@ def negate_guard(tree: ParseTree) -> list[ParseTree]:
 
                 # exchange node                
                 new_edge = AST_tools.exchange_node(edge, guard, new_guard)
+
+                # add new edge with negated atomic expression
                 mutation.children.append(Token('NEWLINE_TOK', '\n\n'))
                 mutation.children.append(new_edge)
             
@@ -491,7 +493,7 @@ def add_transition(tree: ParseTree) -> list[ParseTree]:
 
 def change_transition_source_or_target(tree: ParseTree, change_source: bool) -> list[ParseTree]:
     """
-    Computes a list of mutations of the given TA such that for each mutation the source or target location of one transition is changes to a different location in the same process.
+    Computes a list of mutations of the given TA such that for each mutation the source or target location of one transition is changed to a different location in the same process.
 
     :param tree: AST of TA to be mutated
     :param change_source: Method changes source location of transition iff True, target location otherwise.
