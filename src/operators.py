@@ -45,7 +45,7 @@ def change_event(tree: ParseTree) -> list[ParseTree]:
 
 def change_constraint_cmp(tree: ParseTree) -> list[ParseTree]:
     """
-    Computes a list of mutations of the given TA such that for each mutation one comparator of one clock expression in one guard or invariant is changed.
+    Computes a list of mutations of the given TA such that for each mutation one comparator of one clock expression in one guard or invariant is changed. Invariants of initial locations are left unchanged, because a changed comparator can make them false at time 0.
 
     :param tree: AST of TA to be mutated
     :return: list of mutated ASTs
@@ -53,10 +53,15 @@ def change_constraint_cmp(tree: ParseTree) -> list[ParseTree]:
 
     mutations = []
 
+    initial_attribute = next(tree.find_data("initial_attribute"))
+
     for edge_or_location in tree.find_pred(lambda t: t.data == "edge_declaration" or t.data == "location_declaration"):
         if (edge_or_location.data == "edge_declaration"):
             constraints = edge_or_location.find_data("provided_attribute")
         else:
+            # skip initial locations, whose invariant must hold at time 0
+            if AST_tools.contains_child_node(edge_or_location, initial_attribute):
+                continue
             constraints = edge_or_location.find_data("invariant_attribute")
 
         for constraint in constraints:
