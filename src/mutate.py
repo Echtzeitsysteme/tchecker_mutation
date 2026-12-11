@@ -7,60 +7,62 @@ import os.path
 import lark
 import lark.reconstruct
 import csv
+import random
 
-def apply_mutation(ta_tree: lark.ParseTree, op: str, value: int) -> list[lark.ParseTree]:
+def apply_mutation(ta_tree: lark.ParseTree, op: str, value: int, max_mutants: int) -> list[lark.ParseTree]:
     """
     Applies mutation operator to given TA.
 
     :param ta_tree: AST of TA to be mutated
     :param op: mutation operator to be used
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutations as AST
     """ 
 
     # mutate AST
     match op:
         case "change_event":
-            return operators.change_event(ta_tree)
+            return operators.change_event(ta_tree, max_mutants = max_mutants)
         case "change_constraint_cmp":
-            return operators.change_constraint_cmp(ta_tree)
+            return operators.change_constraint_cmp(ta_tree, max_mutants = max_mutants)
         case "change_constraint_clock":
-            return operators.change_constraint_clock(ta_tree)
+            return operators.change_constraint_clock(ta_tree, max_mutants = max_mutants)
         case "decrease_constraint_constant":
-            return operators.decrease_or_increase_constraint_constant(ta_tree, decrease_constant = True, value = value)
+            return operators.decrease_or_increase_constraint_constant(ta_tree, decrease_constant = True, value = value, max_mutants = max_mutants)
         case "increase_constraint_constant":
-            return operators.decrease_or_increase_constraint_constant(ta_tree, decrease_constant = False, value = value)
+            return operators.decrease_or_increase_constraint_constant(ta_tree, decrease_constant = False, value = value, max_mutants = max_mutants)
         case "invert_committed_location":
-            return operators.invert_urgent_or_committed_location(ta_tree, invert_committed = True)
+            return operators.invert_urgent_or_committed_location(ta_tree, invert_committed = True, max_mutants = max_mutants)
         case "invert_reset":
-            return operators.invert_reset(ta_tree)
+            return operators.invert_reset(ta_tree, max_mutants = max_mutants)
         case "invert_urgent_location":
-            return operators.invert_urgent_or_committed_location(ta_tree, invert_committed = False)
+            return operators.invert_urgent_or_committed_location(ta_tree, invert_committed = False, max_mutants = max_mutants)
         case "negate_guard":
-            return operators.negate_guard(ta_tree)
+            return operators.negate_guard(ta_tree, max_mutants = max_mutants)
         case "add_location":
-            return operators.add_location(ta_tree)
+            return operators.add_location(ta_tree, max_mutants = max_mutants)
         case "add_transition":
-            return operators.add_transition(ta_tree)
+            return operators.add_transition(ta_tree, max_mutants = max_mutants)
         case "change_transition_source":
-            return operators.change_transition_source_or_target(ta_tree, change_source = True)
+            return operators.change_transition_source_or_target(ta_tree, change_source = True, max_mutants = max_mutants)
         case "change_transition_target":
-            return operators.change_transition_source_or_target(ta_tree, change_source = False)
+            return operators.change_transition_source_or_target(ta_tree, change_source = False, max_mutants = max_mutants)
         case "remove_location":
-            return operators.remove_location(ta_tree)
+            return operators.remove_location(ta_tree, max_mutants = max_mutants)
         case "remove_transition":
-            return operators.remove_transition(ta_tree)
+            return operators.remove_transition(ta_tree, max_mutants = max_mutants)
         case "add_sync":
-            return operators.add_sync(ta_tree)
+            return operators.add_sync(ta_tree, max_mutants = max_mutants)
         case "add_sync_constraint":
-            return operators.add_sync_constraint(ta_tree)
+            return operators.add_sync_constraint(ta_tree, max_mutants = max_mutants)
         case "change_sync_event":
-            return operators.change_sync_event(ta_tree)
+            return operators.change_sync_event(ta_tree, max_mutants = max_mutants)
         case "invert_sync_weakness":
-            return operators.invert_sync_weakness(ta_tree)
+            return operators.invert_sync_weakness(ta_tree, max_mutants = max_mutants)
         case "remove_sync":
-            return operators.remove_sync(ta_tree)
+            return operators.remove_sync(ta_tree, max_mutants = max_mutants)
         case "remove_sync_constraint":
-            return operators.remove_sync_constraint(ta_tree)
+            return operators.remove_sync_constraint(ta_tree, max_mutants = max_mutants)
         case _:
             raise ValueError("Unknown mutation operator.")
 
@@ -117,11 +119,27 @@ if "__main__" == __name__:
         required = False,
         help = "Value to decrease/increase constants by (for operators decrease_constraint_constant and increase_constraint_constant). Must be positive integer. Default is 1." 
     )
+    parser.add_argument(
+        "--max_mutants",
+        type = int,
+        required = False,
+        default = -1,
+        help = "Maximum number of mutations per operator, drawn uniformly at random. Default is -1 (all mutations)."
+    )
+    parser.add_argument(
+        "--seed",
+        type = int,
+        required = False,
+        default = 0,
+        help = "Seed for drawing the mutations at random (see --max_mutants). Default is 0."
+    )
 
     args = parser.parse_args()
     in_file = args.in_ta
     out_dir = args.out_dir
     op = args.op
+    max_mutants = args.max_mutants
+    random.seed(args.seed)
 
     if(args.val):
         if(not(op == "decrease_constraint_constant" or op == "increase_constraint_constant" or op == "all")):
@@ -201,11 +219,11 @@ if "__main__" == __name__:
         ops.remove("all")
 
         for operator in ops:
-            mutations = apply_mutation(in_ta_tree, operator, value)
+            mutations = apply_mutation(in_ta_tree, operator, value, max_mutants)
             write_mutations(mutations, operator)
 
     else:
-        mutations = apply_mutation(in_ta_tree, op, value)
+        mutations = apply_mutation(in_ta_tree, op, value, max_mutants)
         write_mutations(mutations, op)
 
     bisimilarity_log_file.close()

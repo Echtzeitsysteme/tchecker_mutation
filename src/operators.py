@@ -3,6 +3,7 @@ import transformers
 
 import sys
 import copy
+import random
 
 from lark import ParseTree, Token, Tree
 
@@ -16,17 +17,34 @@ cmp_tokens = {
             ">": Token("CMP_GT_TOK", ">")
             }
 
+# random drawing of mutations
+
+def draw(candidates: list, max_mutants: int) -> list:
+    """
+    Draws max_mutants of the given candidates for mutations uniformly at random. The drawn candidates keep their order.
+
+    :param candidates: candidates for mutations
+    :param max_mutants: maximum number of candidates to be drawn, -1 for all candidates
+    :return: list of drawn candidates
+    """
+
+    if(max_mutants == -1 or max_mutants >= len(candidates)):
+        return candidates
+
+    return [candidates[i] for i in sorted(random.sample(range(len(candidates)), max_mutants))]
+
 # attribute changing operators
 
-def change_event(tree: ParseTree) -> list[ParseTree]:
+def change_event(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation the event in one transition is changed.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
-    mutations = []
+    candidates = []
 
     for edge in tree.find_data("edge_declaration"):
         
@@ -36,22 +54,28 @@ def change_event(tree: ParseTree) -> list[ParseTree]:
             # skip mutation if new event is old event
             if (event == old_event):
                 continue
-            # exchange event
-            altered_edge = AST_tools.exchange_node(edge, old_event, event)
-            # exchange transition
-            mutations.append(AST_tools.exchange_node(tree, edge, altered_edge))
+            candidates.append((edge, old_event, event))
+
+    mutations = []
+
+    for edge, old_event, event in draw(candidates, max_mutants):
+        # exchange event
+        altered_edge = AST_tools.exchange_node(edge, old_event, event)
+        # exchange transition
+        mutations.append(AST_tools.exchange_node(tree, edge, altered_edge))
 
     return mutations
 
-def change_constraint_cmp(tree: ParseTree) -> list[ParseTree]:
+def change_constraint_cmp(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation one comparator of one clock expression in one guard or invariant is changed. Invariants of initial locations are left unchanged, because a changed comparator can make them false at time 0.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
-    mutations = []
+    candidates = []
 
     initial_attribute = next(tree.find_data("initial_attribute"))
 
@@ -77,25 +101,31 @@ def change_constraint_cmp(tree: ParseTree) -> list[ParseTree]:
                 old_cmp_node = cmp_tokens[old_cmp]
 
                 for cmp in cmp_options:
-
-                    # change node
-                    altered_expr = AST_tools.exchange_node(expr, old_cmp_node, cmp_tokens[cmp])
-                    altered_constraint = AST_tools.exchange_node(constraint, expr, altered_expr)
-                    altered_edge_or_location = AST_tools.exchange_node(edge_or_location, constraint, altered_constraint)
-
-                    mutations.append(AST_tools.exchange_node(tree, edge_or_location, altered_edge_or_location))
+                    candidates.append((edge_or_location, constraint, expr, old_cmp_node, cmp))
                 
+    mutations = []
+
+    for edge_or_location, constraint, expr, old_cmp_node, cmp in draw(candidates, max_mutants):
+
+        # change node
+        altered_expr = AST_tools.exchange_node(expr, old_cmp_node, cmp_tokens[cmp])
+        altered_constraint = AST_tools.exchange_node(constraint, expr, altered_expr)
+        altered_edge_or_location = AST_tools.exchange_node(edge_or_location, constraint, altered_constraint)
+
+        mutations.append(AST_tools.exchange_node(tree, edge_or_location, altered_edge_or_location))
+
     return mutations
 
-def change_constraint_clock(tree: ParseTree) -> list[ParseTree]:
+def change_constraint_clock(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation, one clock in one clock constraint is exchanged for another.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
-    mutations = []
+    candidates = []
 
     for edge_or_location in tree.find_pred(lambda t: t.data == "edge_declaration" or t.data == "location_declaration"):
         if (edge_or_location.data == "edge_declaration"):
@@ -121,13 +151,7 @@ def change_constraint_clock(tree: ParseTree) -> list[ParseTree]:
                         if(clock == old_clock or is_same_clock_without_index):
                             return
 
-                        # exchange clock
-                        altered_expr = copy.deepcopy(expr)
-                        altered_expr.children[idx_in_expr].children[idx_in_term] = clock 
-                        # exchange expression
-                        altered_constraint = AST_tools.exchange_node(constraint, expr, altered_expr)
-                        altered_edge_or_location = AST_tools.exchange_node(edge_or_location, constraint, altered_constraint)
-                        mutations.append(AST_tools.exchange_node(tree, edge_or_location, altered_edge_or_location))
+                        candidates.append((edge_or_location, constraint, expr, clock, idx_in_expr, idx_in_term))
 
                     # exchange clock in left part of clock expression (if it is a clock)
                     add_mutation_with_exchanged_clock(0, 0)
@@ -141,19 +165,31 @@ def change_constraint_clock(tree: ParseTree) -> list[ParseTree]:
                         add_mutation_with_exchanged_clock(2, 2)
                     
 
+    mutations = []
+
+    for edge_or_location, constraint, expr, clock, idx_in_expr, idx_in_term in draw(candidates, max_mutants):
+        # exchange clock
+        altered_expr = copy.deepcopy(expr)
+        altered_expr.children[idx_in_expr].children[idx_in_term] = clock 
+        # exchange expression
+        altered_constraint = AST_tools.exchange_node(constraint, expr, altered_expr)
+        altered_edge_or_location = AST_tools.exchange_node(edge_or_location, constraint, altered_constraint)
+        mutations.append(AST_tools.exchange_node(tree, edge_or_location, altered_edge_or_location))
+
     return mutations
 
-def decrease_or_increase_constraint_constant(tree: ParseTree, decrease_constant: bool, value: int) -> list[ParseTree]:
+def decrease_or_increase_constraint_constant(tree: ParseTree, decrease_constant: bool, value: int, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation the constant in one clock constraint is decreased or increased by given value.
 
     :param tree: AST of TA to be mutated
     :param decrease_constant: Method decreases constant iff True, increases otherwise.
     :param value: value to decrease/increase constant by
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
-    mutations = []
+    candidates = []
 
     for edge_or_location in tree.find_pred(lambda t: t.data == "edge_declaration" or t.data == "location_declaration"):
         if (edge_or_location.data == "edge_declaration"):
@@ -171,40 +207,40 @@ def decrease_or_increase_constraint_constant(tree: ParseTree, decrease_constant:
                         old_constant_node = expr.children[2]
                     elif(AST_tools.contains_child_node(expr.children[2], clock_declaration.children[4])):
                         old_constant_node = expr.children[0]
+                candidates.append((edge_or_location, constraint, expr, old_constant_node))
 
-                # define new constant node
-                op_node = Tree(Token('RULE', 'op'), [Token('OP_SUB_TOK', '-')]) if decrease_constant else Tree(Token('RULE', 'op'), [Token('OP_ADD_TOK', '+')])
-                one_node = Tree(Token('RULE', 'int_term'), [Token('SIGNED_INT', value)])
-                new_constant_node = Tree(Token('RULE', 'int_term'), [old_constant_node, op_node, one_node])
+    mutations = []
 
-                # change node
-                altered_expr = AST_tools.exchange_node(expr, old_constant_node, new_constant_node)
-                altered_constraint = AST_tools.exchange_node(constraint, expr, altered_expr)
-                altered_edge_or_location = AST_tools.exchange_node(edge_or_location, constraint, altered_constraint)
+    for edge_or_location, constraint, expr, old_constant_node in draw(candidates, max_mutants):
 
-                mutations.append(AST_tools.exchange_node(tree, edge_or_location, altered_edge_or_location))
+        # define new constant node
+        op_node = Tree(Token('RULE', 'op'), [Token('OP_SUB_TOK', '-')]) if decrease_constant else Tree(Token('RULE', 'op'), [Token('OP_ADD_TOK', '+')])
+        one_node = Tree(Token('RULE', 'int_term'), [Token('SIGNED_INT', value)])
+        new_constant_node = Tree(Token('RULE', 'int_term'), [old_constant_node, op_node, one_node])
+
+        # change node
+        altered_expr = AST_tools.exchange_node(expr, old_constant_node, new_constant_node)
+        altered_constraint = AST_tools.exchange_node(constraint, expr, altered_expr)
+        altered_edge_or_location = AST_tools.exchange_node(edge_or_location, constraint, altered_constraint)
+
+        mutations.append(AST_tools.exchange_node(tree, edge_or_location, altered_edge_or_location))
 
     return mutations
 
-def invert_reset(tree: ParseTree) -> list[ParseTree]:
+def invert_reset(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA.
     For each mutation, the occurrence of one clock in the set of reset clocks of one guard is flipped (added if non-existent, removed if existent).
     Only considers resets to 0.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
-    mutations = []
+    candidates = []
 
     for edge in tree.find_data("edge_declaration"):
-
-        # add attribute list if edge declaration does not already have one
-        if(10 > len(edge.children)):
-            attributes = Tree(Token('RULE', 'attributes'), 
-                              [Token('LEFT_BRACE_TOK', '{'), Token('RIGHT_BRACE_TOK', '}')])
-            edge.children.append(attributes)
 
         non_reset_clocks = AST_tools.get_all_clocks(tree)
 
@@ -216,42 +252,59 @@ def invert_reset(tree: ParseTree) -> list[ParseTree]:
                     is_same_clock_without_index = (isinstance(assignment.children[0], Tree) and len(assignment.children[0].children) == 1 and clock.children[0] == assignment.children[0].children[0])
                     if(clock == assignment.children[0] or is_same_clock_without_index):
                         non_reset_clocks.remove(clock)
-
-                        nop = Tree(Token('RULE', 'nop'), [Token('NOP_TOK', 'nop')])
-                        altered_edge = AST_tools.exchange_node(edge, assignment, nop)
-                        mutations.append(AST_tools.exchange_node(tree, edge, altered_edge))
+                        candidates.append((edge, assignment, None))
 
         # add reset to attributes list if clock is not reset by transition
         for clock in non_reset_clocks:
-            # define new reset
-            new_reset = Tree(Token('RULE', 'do_attribute'),
-                             [Token('DO_TOK', 'do'),
-                              Token('COLON_TOK', ':'), 
-                              Tree(Token('RULE', 'stmt'),
-                                   [Tree(Token('RULE', 'clock_assignment'),
-                                         [clock,
-                                          Token('ASSIGNMENT_TOK', '='),
-                                          Tree(Token('RULE', 'int_term'),
-                                               [Token('SIGNED_INT', '0')])])])])
-            colon = Token('COLON_TOK', ':')
+            candidates.append((edge, None, clock))
 
-            # define new edge
-            altered_edge = copy.deepcopy(edge)
-            # add colon after new reset if attributes list was nonempty before
-            if (altered_edge.children[9].children[1] != Token('RIGHT_BRACE_TOK', '}')):
-                altered_edge.children[9].children.insert(1, colon)
-            # add new reset
-            altered_edge.children[9].children.insert(1, new_reset)
+    mutations = []
+
+    for edge, assignment, clock in draw(candidates, max_mutants):
+
+        # replace reset with nop
+        if(assignment is not None):
+            nop = Tree(Token('RULE', 'nop'), [Token('NOP_TOK', 'nop')])
+            altered_edge = AST_tools.exchange_node(edge, assignment, nop)
             mutations.append(AST_tools.exchange_node(tree, edge, altered_edge))
+            continue
+
+        # add attribute list if edge declaration does not already have one
+        if(10 > len(edge.children)):
+            attributes = Tree(Token('RULE', 'attributes'), 
+                              [Token('LEFT_BRACE_TOK', '{'), Token('RIGHT_BRACE_TOK', '}')])
+            edge.children.append(attributes)
+
+        # define new reset
+        new_reset = Tree(Token('RULE', 'do_attribute'),
+                         [Token('DO_TOK', 'do'),
+                          Token('COLON_TOK', ':'), 
+                          Tree(Token('RULE', 'stmt'),
+                               [Tree(Token('RULE', 'clock_assignment'),
+                                     [clock,
+                                      Token('ASSIGNMENT_TOK', '='),
+                                      Tree(Token('RULE', 'int_term'),
+                                           [Token('SIGNED_INT', '0')])])])])
+        colon = Token('COLON_TOK', ':')
+
+        # define new edge
+        altered_edge = copy.deepcopy(edge)
+        # add colon after new reset if attributes list was nonempty before
+        if (altered_edge.children[9].children[1] != Token('RIGHT_BRACE_TOK', '}')):
+            altered_edge.children[9].children.insert(1, colon)
+        # add new reset
+        altered_edge.children[9].children.insert(1, new_reset)
+        mutations.append(AST_tools.exchange_node(tree, edge, altered_edge))
 
     return mutations
 
-def invert_urgent_or_committed_location(tree: ParseTree, invert_committed: bool) -> list[ParseTree]:
+def invert_urgent_or_committed_location(tree: ParseTree, invert_committed: bool, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation the urgent or committed attribute of one location is flipped (added if non-existent, removed if existent).
 
     :param tree: AST of TA to be mutated
     :param invert_committed: Method turns location committed iff True, urgent otherwise.
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
@@ -264,7 +317,7 @@ def invert_urgent_or_committed_location(tree: ParseTree, invert_committed: bool)
         attribute = Tree(Token('RULE', 'urgent_attribute'),
                          [Token('URGENT_TOK', 'urgent'), Token('COLON_TOK', ':')])    
 
-    for location in tree.find_data("location_declaration"):
+    for location in draw(list(tree.find_data("location_declaration")), max_mutants):
         # remove attribute if it already is urgent/committed
         if(AST_tools.contains_child_node(location, attribute)):
             altered_location = copy.deepcopy(location)
@@ -302,11 +355,12 @@ def invert_urgent_or_committed_location(tree: ParseTree, invert_committed: bool)
 
     return mutations
 
-def negate_guard(tree: ParseTree) -> list[ParseTree]:
+def negate_guard(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation one transition is replaced by a set of transitions representing the negated guard. E.g. for a transition with guard c_1 && c_2 && c_3 three transitions with guards !c_1, !c_2 and !c_3 are added. Event, reset clocks, source and target location of the  transitions stay the same. Integer expressions are ignored.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
@@ -315,7 +369,7 @@ def negate_guard(tree: ParseTree) -> list[ParseTree]:
     # combine multiple guards of one transition into one guard
     transformed_tree = transformers.CombineGuards().transform(transformed_tree)
 
-    mutations = []
+    candidates = []
 
     for edge in transformed_tree.find_data("edge_declaration"):
         for guard in edge.find_data("provided_attribute"):
@@ -341,62 +395,68 @@ def negate_guard(tree: ParseTree) -> list[ParseTree]:
             for int_term in single_int_terms:
                 int_term_part_of_guard.append(Token('LOGICAL_AND_TOK', '&&'))
                 int_term_part_of_guard.append(int_term)
+            candidates.append((edge, guard, clock_expressions, int_term_part_of_guard))
 
-            # remove original transition
-            mutation = AST_tools.remove_node(transformed_tree, edge)
+    mutations = []
 
-            for expr in clock_expressions:
-                
-                def negate_expr(expr: ParseTree) -> ParseTree:
-                    old_cmp = next(expr.scan_values(lambda t: t in cmps))
+    for edge, guard, clock_expressions, int_term_part_of_guard in draw(candidates, max_mutants):
 
-                    match old_cmp:
-                        case "<=":
-                            return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_GT_TOK", ">"))])
-                        case "<":
-                            return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_GEQ_TOK", ">="))])
-                        case ">=":
-                            return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_LT_TOK", "<"))])
-                        case ">":
-                            return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_LEQ_TOK", "<="))])
-                        # there should be no equals comparators left after transformation
-                        case _: 
-                            raise ValueError(f"Unknown cmp {old_cmp}")
-                
-                # concatenate negated and non-negated part of guard
-                all_atomic_expressions = []
-                all_atomic_expressions.append(negate_expr(expr))
-                all_atomic_expressions.extend(int_term_part_of_guard)
-                
-                # define new guard
-                new_guard = Tree(Token('RULE', 'provided_attribute'),
-                                 [Token('PROVIDED_TOK', 'provided'),
-                                  Token('COLON_TOK', ':'),
-                                  Tree(Token('RULE', 'expr'), all_atomic_expressions)])
+        # remove original transition
+        mutation = AST_tools.remove_node(transformed_tree, edge)
 
-                # exchange node                
-                new_edge = AST_tools.exchange_node(edge, guard, new_guard)
-
-                # add new edge with negated atomic expression
-                mutation.children.append(Token('NEWLINE_TOK', '\n\n'))
-                mutation.children.append(new_edge)
+        for expr in clock_expressions:
             
-            mutations.append(mutation)
+            def negate_expr(expr: ParseTree) -> ParseTree:
+                old_cmp = next(expr.scan_values(lambda t: t in cmps))
+
+                match old_cmp:
+                    case "<=":
+                        return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_GT_TOK", ">"))])
+                    case "<":
+                        return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_GEQ_TOK", ">="))])
+                    case ">=":
+                        return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_LT_TOK", "<"))])
+                    case ">":
+                        return Tree(Token('RULE', 'atomic_expr'), [AST_tools.exchange_node(expr, cmp_tokens[old_cmp], Token("CMP_LEQ_TOK", "<="))])
+                    # there should be no equals comparators left after transformation
+                    case _: 
+                        raise ValueError(f"Unknown cmp {old_cmp}")
+            
+            # concatenate negated and non-negated part of guard
+            all_atomic_expressions = []
+            all_atomic_expressions.append(negate_expr(expr))
+            all_atomic_expressions.extend(int_term_part_of_guard)
+            
+            # define new guard
+            new_guard = Tree(Token('RULE', 'provided_attribute'),
+                             [Token('PROVIDED_TOK', 'provided'),
+                              Token('COLON_TOK', ':'),
+                              Tree(Token('RULE', 'expr'), all_atomic_expressions)])
+
+            # exchange node                
+            new_edge = AST_tools.exchange_node(edge, guard, new_guard)
+
+            # add new edge with negated atomic expression
+            mutation.children.append(Token('NEWLINE_TOK', '\n\n'))
+            mutation.children.append(new_edge)
+        
+        mutations.append(mutation)
 
     return mutations
 
 # structure changing operators
 
-def add_location(tree: ParseTree) -> list[ParseTree]:
+def add_location(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA by adding a sink location.
     For each mutation, one transition of the TA is redirected to the new location.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
-    mutations = []
+    candidates = []
 
     # find fresh location id non-existent in original TA
     new_location_id = Tree(Token('RULE', 'id'), [Token('__ANON_0', 'new_loc')])
@@ -430,24 +490,30 @@ def add_location(tree: ParseTree) -> list[ParseTree]:
 
         # redirect transitions belonging to same process
         for edge in tree.find_pred(lambda t: t.data == "edge_declaration" and t.children[2] == process_id):
+            candidates.append((mutation, edge))
 
-            altered_edge = copy.deepcopy(edge)
-            altered_edge.children[6] = new_location_id
+    mutations = []
 
-            mutations.append(AST_tools.exchange_node(mutation, edge, altered_edge))
+    for mutation, edge in draw(candidates, max_mutants):
+
+        altered_edge = copy.deepcopy(edge)
+        altered_edge.children[6] = new_location_id
+
+        mutations.append(AST_tools.exchange_node(mutation, edge, altered_edge))
 
     return mutations
 
-def add_transition(tree: ParseTree) -> list[ParseTree]:
+def add_transition(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA.
     For each mutation, the first declared transition of the TA is cloned and its source and target location are changed to two different locations (both in the same process).
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
-    mutations = []
+    candidates = []
 
     # find fresh event id non-existent in original TA
     dummy_event_id = Tree(Token('RULE', 'id'), [Token('__ANON_0', 'dummy')])
@@ -474,38 +540,45 @@ def add_transition(tree: ParseTree) -> list[ParseTree]:
         for source_location in locations:
             for target_location in locations:
 
-                # find transition to be cloned (first transition)
-                new_edge = copy.deepcopy(next(tree.find_data("edge_declaration")))
-                
-                # exchange source and target location as well as event
-                new_edge.children[2] = process_id
-                new_edge.children[4] = source_location
-                new_edge.children[6] = target_location
-                new_edge.children[8] = dummy_event_id
-
                 # skip this mutation if there already is a transition with same source and target location
                 if(0 < len([edge for edge in tree.find_data("edge_declaration") if edge.children[2] == process_id and edge.children[4] == source_location and edge.children[6] == target_location])):
                     continue
 
-                # add transition    
-                mutation = copy.deepcopy(tree_with_dummy_event)
-                mutation.children.append(Token('NEWLINE_TOK', '\n\n'))
-                mutation.children.append(new_edge)
+                candidates.append((process_id, source_location, target_location))
 
-                mutations.append(mutation)
+    mutations = []
+
+    for process_id, source_location, target_location in draw(candidates, max_mutants):
+
+        # find transition to be cloned (first transition)
+        new_edge = copy.deepcopy(next(tree.find_data("edge_declaration")))
+        
+        # exchange source and target location as well as event
+        new_edge.children[2] = process_id
+        new_edge.children[4] = source_location
+        new_edge.children[6] = target_location
+        new_edge.children[8] = dummy_event_id
+
+        # add transition    
+        mutation = copy.deepcopy(tree_with_dummy_event)
+        mutation.children.append(Token('NEWLINE_TOK', '\n\n'))
+        mutation.children.append(new_edge)
+
+        mutations.append(mutation)
 
     return mutations
 
-def change_transition_source_or_target(tree: ParseTree, change_source: bool) -> list[ParseTree]:
+def change_transition_source_or_target(tree: ParseTree, change_source: bool, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation the source or target location of one transition is changed to a different location in the same process.
 
     :param tree: AST of TA to be mutated
     :param change_source: Method changes source location of transition iff True, target location otherwise.
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
-    mutations = []
+    candidates = []
 
     for edge in tree.find_data("edge_declaration"):
 
@@ -518,19 +591,25 @@ def change_transition_source_or_target(tree: ParseTree, change_source: bool) -> 
         new_location_options.remove(source_location_id if change_source else target_location_id)
             
         for location in new_location_options:
-            # change transition
-            altered_edge = copy.deepcopy(edge)
-            old_location_idx = 4 if change_source else 6
-            altered_edge.children[old_location_idx] = location
-            mutations.append(AST_tools.exchange_node(tree, edge, altered_edge))
+            candidates.append((edge, location))
+
+    mutations = []
+
+    for edge, location in draw(candidates, max_mutants):
+        # change transition
+        altered_edge = copy.deepcopy(edge)
+        old_location_idx = 4 if change_source else 6
+        altered_edge.children[old_location_idx] = location
+        mutations.append(AST_tools.exchange_node(tree, edge, altered_edge))
 
     return mutations
 
-def remove_location(tree: ParseTree) -> list[ParseTree]:
+def remove_location(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation one location is removed.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
@@ -541,7 +620,7 @@ def remove_location(tree: ParseTree) -> list[ParseTree]:
     initial_attribute = next(tree.find_data("initial_attribute"))
     locations = [location for location in locations if not AST_tools.contains_child_node(location, initial_attribute)]
 
-    for location in locations:
+    for location in draw(locations, max_mutants):
         process_id = location.children[2]
         location_id = location.children[4]
 
@@ -556,17 +635,18 @@ def remove_location(tree: ParseTree) -> list[ParseTree]:
 
     return mutations
 
-def remove_transition(tree: ParseTree) -> list[ParseTree]:
+def remove_transition(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation one transition is removed.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, drawn uniformly at random (-1 for all mutations)
     :return: list of mutated ASTs
     """
 
     mutations = []
 
-    for edge in tree.find_data("edge_declaration"):
+    for edge in draw(list(tree.find_data("edge_declaration")), max_mutants):
         # remove transition
         mutations.append(AST_tools.remove_node(tree, edge))
 
@@ -574,14 +654,20 @@ def remove_transition(tree: ParseTree) -> list[ParseTree]:
 
 # synchronisation changing operators
 
-def add_sync(tree: ParseTree) -> list[ParseTree]:
+def add_sync(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation one synchronisation is added.
     Number of sync constraints in one synchronistion is at least two and at most the number of processes in the TA.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, not supported for network operators yet: any value other than -1 creates no mutations
     :return: list of mutated ASTs
     """
+
+    # a maximum number of mutations is not supported for network operators yet
+    if(max_mutants != -1):
+        print("add_sync: a maximum number of mutations is not supported for network operators yet, so no mutations are created.")
+        return []
 
     mutations = []
 
@@ -637,13 +723,19 @@ def add_sync(tree: ParseTree) -> list[ParseTree]:
 
     return mutations
 
-def add_sync_constraint(tree: ParseTree) -> list[ParseTree]:
+def add_sync_constraint(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation one sync constraint is added to an already existing synchronisation.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, not supported for network operators yet: any value other than -1 creates no mutations
     :return: list of mutated ASTs
     """
+
+    # a maximum number of mutations is not supported for network operators yet
+    if(max_mutants != -1):
+        print("add_sync_constraint: a maximum number of mutations is not supported for network operators yet, so no mutations are created.")
+        return []
     
     # move all sync declarations to the end of system declaration to avoid references to undeclared processes or events
     transformed_tree = transformers.MoveSyncsToEnd().transform(tree)
@@ -674,13 +766,19 @@ def add_sync_constraint(tree: ParseTree) -> list[ParseTree]:
 
     return mutations
 
-def change_sync_event(tree: ParseTree) -> list[ParseTree]:
+def change_sync_event(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation one event in one synchronisation is changed.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, not supported for network operators yet: any value other than -1 creates no mutations
     :return: list of mutated ASTs
     """
+
+    # a maximum number of mutations is not supported for network operators yet
+    if(max_mutants != -1):
+        print("change_sync_event: a maximum number of mutations is not supported for network operators yet, so no mutations are created.")
+        return []
 
     mutations = []
 
@@ -702,13 +800,19 @@ def change_sync_event(tree: ParseTree) -> list[ParseTree]:
 
     return mutations
 
-def invert_sync_weakness(tree: ParseTree) -> list[ParseTree]:
+def invert_sync_weakness(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation the weakness of one sync constraint is flipped (added if non-existent, removed if existent).
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, not supported for network operators yet: any value other than -1 creates no mutations
     :return: list of mutated ASTs
     """
+
+    # a maximum number of mutations is not supported for network operators yet
+    if(max_mutants != -1):
+        print("invert_sync_weakness: a maximum number of mutations is not supported for network operators yet, so no mutations are created.")
+        return []
 
     mutations = []
 
@@ -730,13 +834,19 @@ def invert_sync_weakness(tree: ParseTree) -> list[ParseTree]:
 
     return mutations
 
-def remove_sync(tree: ParseTree) -> list[ParseTree]:
+def remove_sync(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation one synchronisation is removed.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, not supported for network operators yet: any value other than -1 creates no mutations
     :return: list of mutated ASTs
     """
+
+    # a maximum number of mutations is not supported for network operators yet
+    if(max_mutants != -1):
+        print("remove_sync: a maximum number of mutations is not supported for network operators yet, so no mutations are created.")
+        return []
 
     mutations = []
 
@@ -746,13 +856,19 @@ def remove_sync(tree: ParseTree) -> list[ParseTree]:
 
     return mutations
 
-def remove_sync_constraint(tree: ParseTree) -> list[ParseTree]:
+def remove_sync_constraint(tree: ParseTree, max_mutants: int = -1) -> list[ParseTree]:
     """
     Computes a list of mutations of the given TA such that for each mutation one sync constraint is removed from a synchronisation with more than one sync constraint.
 
     :param tree: AST of TA to be mutated
+    :param max_mutants: maximum number of mutations, not supported for network operators yet: any value other than -1 creates no mutations
     :return: list of mutated ASTs
     """
+
+    # a maximum number of mutations is not supported for network operators yet
+    if(max_mutants != -1):
+        print("remove_sync_constraint: a maximum number of mutations is not supported for network operators yet, so no mutations are created.")
+        return []
 
     mutations = []
 
