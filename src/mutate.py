@@ -8,6 +8,7 @@ import lark
 import lark.reconstruct
 import csv
 import random
+import signal
 
 def apply_mutation(ta_tree: lark.ParseTree, op: str, value: int, max_mutants: int) -> list[lark.ParseTree]:
     """
@@ -174,6 +175,11 @@ if "__main__" == __name__:
     csv_writer = csv.writer(bisimilarity_log_file)
     csv_writer.writerow(["mutation", "result of bisimilarity check"])
 
+    # the alarm in write_mutations (time limit for checking a mutation) raises a TimeoutError
+    def raise_timeout_error(signum, frame):
+        raise TimeoutError()
+    signal.signal(signal.SIGALRM, raise_timeout_error)
+
     def write_mutations(mutations: list[lark.ParseTree], op: str) -> None:
 
         original_file_name = os.path.basename(in_file)[:-4]
@@ -195,22 +201,32 @@ if "__main__" == __name__:
             # assert that output TA file does not contain syntax errors
             tck_syntax.check(out_ta)
 
-            # delete mutation if it is semantically faulty (i.e. there is an out-of-bounds array access/value)
+            # stop the checks after 9 hours: the alarm raises a TimeoutError,
+            # and subprocess.run, with which tcheckerpy runs TChecker, then kills TChecker
+            signal.alarm(9 * 60 * 60)
             try:
-                tck_reach.reach(out_ta, tck_reach.Algorithm.REACH)
+                tck_reach.reach(out_ta, tck_reach.Algorithm.COVREACH)
+
+                # check whether mutation is bisimilar to original
+                is_bisimilar_to_original, _, _ = tck_compare.compare(in_ta, out_ta)
+            except TimeoutError:
+                is_bisimilar_to_original = "timeout"
             except:
+                # delete mutation if a check fails, e.g. because it is semantically faulty (i.e. there is an out-of-bounds array access/value)
                 os.remove(out_file)
                 i = i - 1
                 continue
-
-            # check whether mutation is bisimilar to original
-            is_bisimilar_to_original, _, _ = tck_compare.compare(in_ta, out_ta)
+            finally:
+                signal.alarm(0)
 
             # log bisimilarity of mutation
             csv_writer.writerow([file_name, is_bisimilar_to_original])
 
-            # move mutation into seperate folder if it is bisimilar
-            if(is_bisimilar_to_original):
+            # move mutation into seperate folder if its check timed out or if it is bisimilar
+            if(is_bisimilar_to_original == "timeout"):
+                os.makedirs(os.path.join(out_dir, "timeout_mutations"), exist_ok=True)
+                os.replace(out_file, os.path.join(out_dir, "timeout_mutations", file_name))
+            elif(is_bisimilar_to_original):
                 os.replace(out_file, os.path.join(bisimilar_mutations_folder, file_name))
 
     # compute mutations
