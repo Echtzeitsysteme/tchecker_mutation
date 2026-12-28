@@ -9,6 +9,7 @@ import lark.reconstruct
 import csv
 import random
 import signal
+import resource
 
 def apply_mutation(ta_tree: lark.ParseTree, op: str, value: int, max_mutants: int) -> list[lark.ParseTree]:
     """
@@ -184,6 +185,11 @@ if "__main__" == __name__:
 
         original_file_name = os.path.basename(in_file)[:-4]
 
+        # limit the memory of this process and of TChecker, which tcheckerpy runs in a child process that inherits the limit,
+        # to half of the physical memory: TChecker then stops with std::bad_alloc instead of being killed by the OOM killer
+        memory_limit = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        resource.setrlimit(resource.RLIMIT_AS, (memory_limit, memory_limit))
+
         i = 0
         for mutation in mutations:
               
@@ -211,21 +217,28 @@ if "__main__" == __name__:
                 is_bisimilar_to_original, _, _ = tck_compare.compare(in_ta, out_ta)
             except TimeoutError:
                 is_bisimilar_to_original = "timeout"
-            except:
-                # delete mutation if a check fails, e.g. because it is semantically faulty (i.e. there is an out-of-bounds array access/value)
-                os.remove(out_file)
-                i = i - 1
-                continue
+            except BaseException as error:
+                # TChecker ran out of memory: std::bad_alloc at the memory limit, or killed (signal 9) by the OOM killer
+                if("bad_alloc" in str(error) or "returncode: -9" in str(error)):
+                    is_bisimilar_to_original = "out of memory"
+                else:
+                    # delete mutation if a check fails, e.g. because it is semantically faulty (i.e. there is an out-of-bounds array access/value)
+                    os.remove(out_file)
+                    i = i - 1
+                    continue
             finally:
                 signal.alarm(0)
 
             # log bisimilarity of mutation
             csv_writer.writerow([file_name, is_bisimilar_to_original])
 
-            # move mutation into seperate folder if its check timed out or if it is bisimilar
+            # move mutation into seperate folder if its check timed out or ran out of memory, or if it is bisimilar
             if(is_bisimilar_to_original == "timeout"):
                 os.makedirs(os.path.join(out_dir, "timeout_mutations"), exist_ok=True)
                 os.replace(out_file, os.path.join(out_dir, "timeout_mutations", file_name))
+            elif(is_bisimilar_to_original == "out of memory"):
+                os.makedirs(os.path.join(out_dir, "out_of_memory_mutations"), exist_ok=True)
+                os.replace(out_file, os.path.join(out_dir, "out_of_memory_mutations", file_name))
             elif(is_bisimilar_to_original):
                 os.replace(out_file, os.path.join(bisimilar_mutations_folder, file_name))
 
